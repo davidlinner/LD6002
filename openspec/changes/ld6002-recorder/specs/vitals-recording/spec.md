@@ -5,11 +5,15 @@ A command-line recorder on the Raspberry Pi that reads the LD6002 radar and save
 ## ADDED Requirements
 
 ### Requirement: Serial connection parameters
-The recorder SHALL open a configurable serial device, defaulting to `/dev/serial0`, at a configurable baud rate, defaulting to 1 382 400. It SHALL use 8 data bits, no parity and 1 stop bit. It SHALL NOT send any bytes to the module.
+The recorder SHALL open a configurable serial device, defaulting to `/dev/serial0`, at a configurable baud rate. The default is automatic detection: the recorder listens briefly at 1 382 400 and 115 200 baud (as the probe does) and records at the rate with valid frames. If no rate yields valid frames, it SHALL exit with an error and the probe's hints instead of recording empty files. It SHALL use 8 data bits, no parity and 1 stop bit. It SHALL NOT send any bytes to the module.
 
 #### Scenario: Default invocation
 - **WHEN** the user starts the recorder without port or baud options
-- **THEN** it reads from `/dev/serial0` at 1 382 400 baud, 8N1
+- **THEN** it reads from `/dev/serial0`, 8N1, at the detected baud rate
+
+#### Scenario: Explicit baud rate
+- **WHEN** the user passes `--baud 115200`
+- **THEN** the recorder skips detection and opens the port at 115 200 baud
 
 #### Scenario: Port cannot be opened
 - **WHEN** the configured serial device does not exist or permission is denied

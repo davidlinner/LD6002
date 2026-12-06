@@ -38,8 +38,15 @@
 
 ## 6. Hardware bring-up on the Pi (needs SSH access)
 
-- [ ] 6.1 Wire the hardware and apply the UART configuration. Verify that `ls -l /dev/serial0` points to `ttyAMA0` and that Bluetooth is disabled.
-- [ ] 6.2 Run `ld6002-probe detect` and a 10 s `dump --capture`. Verify that a baud rate with valid frames is reported. Copy the captures into `tests/fixtures/`.
+- [x] 6.1 Wire the hardware and apply the UART configuration. Verify that `ls -l /dev/serial0` points to `ttyAMA0` and that Bluetooth is disabled.
+- [x] 6.2 Run `ld6002-probe detect` and a 10 s `dump --capture`. Verify that a baud rate with valid frames is reported. Copy the captures into `tests/fixtures/`.
 - [ ] 6.3 Add fixture-based tests: decode the real captures with zero checksum errors. Confirm the order of the phase fields (breath slow, heart fast), the distance unit (compare with a tape measure) and the update rates. Update the README and code comments with what was found.
 - [ ] 6.4 Record a 5-minute session with one person sitting still at about 0.8 m. Verify that both CSVs are populated, that heart and breath values are plausible (compare with a pulse oximeter or by counting breaths) and that the summary shows few or no errors.
 - [ ] 6.5 Do a final pass: follow the README from top to bottom on the Pi and fix any step that differs from reality. Verify that `pytest` passes and `openspec validate ld6002-recorder` succeeds.
+
+## 7. Findings from bring-up
+
+- [x] 7.1 Make `--baud auto` the default for the recorder and `dump` (module with firmware v2.0.7 sends at 115 200). Verify with tests using a fake port and on the Pi.
+- [x] 7.2 Recognise the bootloader log in `detect` and `dump` and print a power hint for reset loops. Verify with the captured reset-loop fixtures.
+- [x] 7.3 Add the real captures as fixtures (`tests/fixtures/`) and tests: zero errors, all known types present, undocumented types counted.
+- [x] 7.4 Document in the README: 115 200 baud, `--baud auto`, undocumented frame types, reset-loop troubleshooting.

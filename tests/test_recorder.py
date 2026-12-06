@@ -8,7 +8,14 @@ import threading
 import pytest
 
 from fakes import FakeClock, FakePort
-from ld6002.cli import build_probe_parser, build_record_parser, parse_duration, record_main
+from ld6002.cli import (
+    AUTO,
+    build_probe_parser,
+    build_record_parser,
+    parse_baud,
+    parse_duration,
+    record_main,
+)
 from ld6002.protocol import (
     TYPE_BREATH_RATE,
     TYPE_DISTANCE,
@@ -194,8 +201,18 @@ def test_parse_duration():
 def test_record_parser_defaults():
     args = build_record_parser().parse_args([])
     assert args.port == "/dev/serial0"
-    assert args.baud == 1_382_400
+    assert args.baud == AUTO
     assert args.duration is None
+
+
+def test_parse_baud():
+    assert parse_baud("auto") == AUTO
+    assert parse_baud("AUTO") == AUTO
+    assert parse_baud("115200") == 115200
+    assert build_record_parser().parse_args(["--baud", "1382400"]).baud == 1_382_400
+    for bad in ("fast", "0", "-9600"):
+        with pytest.raises(Exception):
+            parse_baud(bad)
 
 
 def test_probe_parser_subcommands():
@@ -206,5 +223,39 @@ def test_probe_parser_subcommands():
 
 
 def test_record_main_reports_missing_port(capsys):
+    # With the default --baud auto, the error comes from the detection step.
     assert record_main(["--port", "/dev/does-not-exist-ld6002"]) == 2
     assert "/dev/does-not-exist-ld6002" in capsys.readouterr().err
+
+
+def test_record_main_reports_missing_port_with_explicit_baud(capsys):
+    assert record_main(["--port", "/dev/does-not-exist-ld6002", "--baud", "115200"]) == 2
+    assert "/dev/does-not-exist-ld6002" in capsys.readouterr().err
+
+
+def test_record_main_auto_detects_baud(tmp_path, monkeypatch, capsys):
+    import ld6002.cli as cli
+
+    opened = []
+
+    def fake_open(port, baud, *args, **kwargs):
+        opened.append(baud)
+        data = make_stream() if baud == 115_200 else bytes(64)
+        return FakePort(data, FakeClock())
+
+    monkeypatch.setattr(cli, "open_port", fake_open)
+    monkeypatch.setattr(cli, "AUTO_DETECT_SECONDS", 0.5)
+    rc = record_main(["--out", str(tmp_path), "--duration", "1"])
+    assert rc == 0
+    assert opened == [1_382_400, 115_200, 115_200]  # two probes, then the session
+    out = capsys.readouterr().out
+    assert "Detected baud rate: 115200" in out
+
+
+def test_record_main_auto_without_frames_fails(tmp_path, monkeypatch, capsys):
+    import ld6002.cli as cli
+
+    monkeypatch.setattr(cli, "open_port", lambda port, baud: FakePort(bytes(64), FakeClock()))
+    monkeypatch.setattr(cli, "AUTO_DETECT_SECONDS", 0.5)
+    assert record_main(["--out", str(tmp_path)]) == 1
+    assert "--baud 115200" in capsys.readouterr().err

@@ -5,7 +5,13 @@ Run this first after wiring the sensor (spec: serial-probe):
 * ``ld6002-probe dump``   prints the received bytes as hex. With
   ``--capture FILE`` it also saves them, e.g. as test fixtures.
 * ``ld6002-probe detect`` tries 1 382 400 and 115 200 baud and reports at
-  which rate frames with valid checksums arrive.
+  which rate frames with valid checksums arrive. The datasheet says
+  1 382 400, but modules with newer firmware use 115 200.
+
+Both modes also recognise the module's **bootloader log**. The bootloader
+prints plain text at 115 200 baud every time the module starts. If that
+text shows up again and again, the module keeps resetting, almost always
+because the 3.3 V supply sags when the radar chip switches on.
 
 Both modes finish with a decoded preview, so you can check on real data
 which values arrive and how often.
@@ -46,6 +52,36 @@ Bytes arrive, but no rate gives frames with valid checksums. Possible causes:
   - electrical noise: long or unshielded wires, missing common ground
   - bad power: ripple on the 3.3 V supply
   - a module with a different firmware/protocol"""
+
+HINTS_REBOOTING = """\
+The module's bootloader log was received ("[Boot Area] ... loading APP1"),
+{seen}. The module resets right after the radar chip starts, and
+never gets to send measurement frames. Check the 3.3 V supply:
+  - measure the voltage directly at the module's 3V3/GND pins (3.2-3.4 V)
+  - current limit >= 1 A; short, thick power wires; avoid breadboard contacts
+  - LDO/step-down module able to deliver >= 1 A without dropping"""
+
+#: Text that only the module's bootloader prints (seen on firmware v2.0.7).
+BOOT_LOG_MARKERS = (b"[Boot Area]", b"[JUMP CODE]", b"Location: boot area")
+
+
+def boot_log_count(data: bytes) -> int:
+    """Return how many module start-ups the bootloader text in *data* shows.
+
+    Counts the "boot area" banner. If there is none, but another bootloader
+    marker is present (the capture started in the middle of the log), the
+    result is 1.
+    """
+    banners = data.count(b"Location: boot area")
+    if banners:
+        return banners
+    return 1 if any(marker in data for marker in BOOT_LOG_MARKERS) else 0
+
+
+def rebooting_hint(count: int) -> str:
+    """The power hint, phrased for how many start-ups were seen."""
+    seen = f"{count} start-ups while listening" if count > 1 else "at least one start-up"
+    return HINTS_REBOOTING.format(seen=seen)
 
 
 def read_for(port, seconds: float, clock: Callable[[], float] = time.monotonic) -> bytes:
@@ -120,6 +156,9 @@ def dump(
         return data
     decoder = FrameDecoder()
     print_preview(decoder, decoder.feed(data), out)
+    boots = boot_log_count(data)
+    if boots:
+        out.write("\n" + rebooting_hint(boots) + "\n")
     return data
 
 
@@ -132,6 +171,7 @@ class RateResult:
     valid_frames: int
     decoder: FrameDecoder
     measurements: List[Measurement]
+    boot_logs: int = 0
 
 
 def detect(
@@ -140,11 +180,14 @@ def detect(
     seconds: float = 3.0,
     out: IO[str] = sys.stdout,
     clock: Callable[[], float] = time.monotonic,
+    preview: bool = True,
 ) -> Optional[int]:
     """Listen at each baud rate and return the one with the most valid frames.
 
     *open_at(baud)* must return an open port object with ``read()`` and
     ``close()``. Returns ``None`` if no rate yields a valid frame.
+    With ``preview=False`` (used by the recorder's automatic detection) the
+    decoded preview is left out; the per-rate lines and hints stay.
     """
     results: List[RateResult] = []
     for baud in rates:
@@ -159,7 +202,14 @@ def detect(
         decoder = FrameDecoder()
         measurements = decoder.feed(data)
         results.append(
-            RateResult(baud, len(data), decoder.stats.total_valid, decoder, measurements)
+            RateResult(
+                baud,
+                len(data),
+                decoder.stats.total_valid,
+                decoder,
+                measurements,
+                boot_log_count(data),
+            )
         )
         out.write(
             f"{baud:>9} baud: {len(data):7d} bytes, {decoder.stats.total_valid:5d} valid frames, "
@@ -167,13 +217,20 @@ def detect(
         )
 
     best = max(results, key=lambda r: r.valid_frames)
+    boots = max(r.boot_logs for r in results)
     if best.valid_frames == 0:
-        if any(r.bytes_received for r in results):
+        if boots:
+            out.write("\n" + rebooting_hint(boots) + "\n")
+        elif any(r.bytes_received for r in results):
             out.write("\n" + HINTS_UNREADABLE + "\n")
         else:
             out.write("\n" + HINTS_SILENT + "\n")
         return None
 
-    out.write(f"\nDetected baud rate: {best.baud}  (use: ld6002-record --baud {best.baud})\n")
-    print_preview(best.decoder, best.measurements, out)
+    out.write(f"\nDetected baud rate: {best.baud}\n")
+    if preview:
+        print_preview(best.decoder, best.measurements, out)
+    if boots:
+        # Frames arrive, but the module also restarted while we listened.
+        out.write("\nWarning: " + rebooting_hint(boots) + "\n")
     return best.baud

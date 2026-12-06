@@ -86,6 +86,6 @@ def _explain(port: str, baud: int, exc: Exception) -> str:
         return (
             f"Serial port {port} is busy.\n"
             "  Another program uses it (a serial console, another recorder, or the\n"
-            "  Bluetooth service hciuart). Check with: sudo lsof {port}"
+            f"  Bluetooth, if dtoverlay=disable-bt is missing). Check with: sudo lsof {port}"
         )
     return f"Could not open serial port {port} at {baud} baud: {exc}"

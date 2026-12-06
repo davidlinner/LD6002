@@ -48,7 +48,7 @@ See proposal.md for the motivation. Constraints that shape the approach:
 - On the Pi 3B the PL011 is used by Bluetooth by default. Alternatives considered:
   - `miniuart-bt`: keeps Bluetooth but ties its timing to the core clock;
   - a USB-UART adapter: many cannot do 1.38 Mbaud, and the Rust README warns that CP210x adapters fail silently.
-- We chose `disable-bt`, plus `systemctl disable hciuart`, the serial console turned off via `raspi-config`, and the user added to `dialout`. The device path is `/dev/serial0`.
+- We chose `disable-bt`, plus `systemctl disable hciuart` on Bullseye and older (Bookworm has no such service; a udev rule attaches Bluetooth, and the overlay already stops it), the serial console turned off via `raspi-config`, and the user added to `dialout`. The device path is `/dev/serial0`.
 - Setting the non-standard baud rate: pyserial on Linux sets arbitrary rates through `termios2`/`BOTHER`, so no `stty` tricks are needed. The probe verifies that this works.
 
 ### D3: Package layout — pure core, thin I/O shells
@@ -98,11 +98,18 @@ Detect mode opens the port at each candidate rate for about 3 s, feeds the bytes
 - Inline comments sit at the non-obvious spots (the checksum quirk, the P19 boot pin, why a byte is dropped, the timestamp anchoring).
 - The README duplicates the protocol table so that it stands on its own.
 
+
+### D9: Automatic baud rate (added after bring-up)
+- Bring-up showed a module with firmware v2.0.7 that sends at 115 200 baud, not the 1 382 400 from the datasheet. At the wrong rate the bytes arrive as nothing but `00`.
+- `--baud auto` is now the default for `ld6002-record` and `ld6002-probe dump`. It reuses `probe.detect()` (2 s per rate, without the decoded preview). Startup takes about 4 s longer; `--baud <rate>` skips the step.
+- `dump` falls back to 115 200 when nothing is detected, because the bootloader log is readable at that rate.
+- The probe also recognises the bootloader log. During bring-up a faulty lab supply made the module reset about every 0.63 s, roughly 140 ms after its main program started. A specific hint pointing to the 3.3 V supply is more useful than "unreadable data".
+
 ## Risks / Trade-offs
 
 - [The community protocol may not match this unit's firmware] → Bring-up step 1 is a probe run over SSH. Real captures become test fixtures; we adjust the decoder before writing the recorder.
 - [The order of the phase fields (total, breath, heart) is inferred from the PDF wording] → Confirm on real data: the breath component swings slowly at 0.15–0.8 Hz, the heart component faster at 1–2.5 Hz. Correct the column order if needed, and document how we confirmed it.
-- [The module may ship at 115 200 baud] → Probe detection; the recorder has a `--baud` option.
+- [The module may ship at 115 200 baud] → Probe detection; the recorder defaults to `--baud auto` (see D9). Confirmed during bring-up: firmware v2.0.7 sends at 115 200.
 - [Power problems corrupt data silently] → LDO wiring, a "symptoms of bad power" section in the README, and a recorder warning when no valid frames arrive.
 - [Disabling Bluetooth is a system-wide change on the Pi] → Documented clearly as a deliberate trade-off, with the revert steps.
 - [No fsync: a filesystem crash can lose more than 1 s] → Acceptable for experiments. A `--fsync` flag can be added later if needed.
@@ -117,7 +124,7 @@ Greenfield; there is nothing to migrate. Deployment on the Pi:
 4. Run `ld6002-probe detect`.
 5. Run `ld6002-record`.
 
-To roll back on the Pi: remove the overlay line and re-enable `hciuart`.
+To roll back on the Pi: remove the overlay line and, on older releases, re-enable `hciuart`.
 
 ## Open Questions
 
