@@ -1,0 +1,7 @@
+.venv
+*.egg-info
+
+*.iml
+__pycache__/
+.pytest_cache/
+recordings/
