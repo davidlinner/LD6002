@@ -5,3 +5,8 @@
 __pycache__/
 .pytest_cache/
 recordings/
+
+# Machine-specific IDE settings (deployment target, SSH host)
+.idea/deployment.xml
+.idea/sshConfigs.xml
+.idea/webServers.xml
